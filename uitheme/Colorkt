@@ -1,0 +1,17 @@
+package com.example.daftaryar.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// رنگ‌های سبز و آبی
+val GreenPrimary = Color(0xFF2E7D32)
+val GreenLight = Color(0xFF60AD5E)
+val GreenDark = Color(0xFF005005)
+
+val BluePrimary = Color(0xFF1565C0)
+val BlueLight = Color(0xFF5E92F3)
+val BlueDark = Color(0xFF003C8F)
+
+val BackgroundLight = Color(0xFFF1F8E9) // سبز خیلی روشن
+val SurfaceLight = Color(0xFFFFFFFF)
+val BackgroundDark = Color(0xFF0D1B0D)
+val SurfaceDark = Color(0xFF1B2E1B)
