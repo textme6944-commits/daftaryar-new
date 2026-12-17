@@ -1,17 +1,17 @@
 
 package com.daftaryar.app
 
-import android.os.Bundle
 import android.content.Context
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,13 +20,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 data class Entry(
+    val id: String = UUID.randomUUID().toString(),
     val type: String,
     val title: String,
     val amount: String,
-    val date: String
-)
+    val paid: String = "0",
+    val party: String = "",
+    val dueDate: String = "",
+    val notes: String = ""
+) {
+    val remaining: Long
+        get() = (amountValue(amount) - amountValue(paid)).coerceAtLeast(0)
+}
 
 private val Green = Color(0xFF287C65)
 private val LightGreen = Color(0xFFE7F4EE)
@@ -46,6 +54,26 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+fun amountValue(value: String): Long {
+    val normalized = value
+        .replace("٬", "")
+        .replace(",", "")
+        .replace("،", "")
+        .replace(" ", "")
+        .replace("۰", "0").replace("۱", "1")
+        .replace("۲", "2").replace("۳", "3")
+        .replace("۴", "4").replace("۵", "5")
+        .replace("۶", "6").replace("۷", "7")
+        .replace("۸", "8").replace("۹", "9")
+        .replace("٠", "0").replace("١", "1")
+        .replace("٢", "2").replace("٣", "3")
+        .replace("٤", "4").replace("٥", "5")
+        .replace("٦", "6").replace("٧", "7")
+        .replace("٨", "8").replace("٩", "9")
+
+    return normalized.toLongOrNull() ?: 0L
+}
+
 fun loadEntries(context: Context): List<Entry> {
     return try {
         val raw = context.getSharedPreferences(
@@ -54,13 +82,22 @@ fun loadEntries(context: Context): List<Entry> {
 
         val array = JSONArray(raw)
 
-        (0 until array.length()).map {
-            val item = array.getJSONObject(it)
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
             Entry(
-                item.getString("type"),
-                item.getString("title"),
-                item.getString("amount"),
-                item.getString("date")
+                id = item.optString("id").ifBlank {
+                    UUID.randomUUID().toString()
+                },
+                type = item.optString("type", "طلب"),
+                title = item.optString("title"),
+                amount = item.optString("amount"),
+                paid = item.optString("paid", "0"),
+                party = item.optString("party", ""),
+                dueDate = item.optString(
+                    "dueDate",
+                    item.optString("date", "")
+                ),
+                notes = item.optString("notes", "")
             )
         }
     } catch (e: Exception) {
@@ -71,48 +108,22 @@ fun loadEntries(context: Context): List<Entry> {
 fun saveEntries(context: Context, entries: List<Entry>) {
     val array = JSONArray()
 
-    entries.forEach {
+    entries.forEach { entry ->
         array.put(JSONObject().apply {
-            put("type", it.type)
-            put("title", it.title)
-            put("amount", it.amount)
-            put("date", it.date)
+            put("id", entry.id)
+            put("type", entry.type)
+            put("title", entry.title)
+            put("amount", entry.amount)
+            put("paid", entry.paid)
+            put("party", entry.party)
+            put("dueDate", entry.dueDate)
+            put("notes", entry.notes)
         })
     }
 
     context.getSharedPreferences(
         "daftaryar", Context.MODE_PRIVATE
     ).edit().putString("entries", array.toString()).apply()
-}
-
-fun amountValue(value: String): Long {
-    val normalized = value
-        .replace("٬", "")
-        .replace(",", "")
-        .replace("،", "")
-        .replace(" ", "")
-        .replace("۰", "0")
-        .replace("۱", "1")
-        .replace("۲", "2")
-        .replace("۳", "3")
-        .replace("۴", "4")
-        .replace("۵", "5")
-        .replace("۶", "6")
-        .replace("۷", "7")
-        .replace("۸", "8")
-        .replace("۹", "9")
-        .replace("٠", "0")
-        .replace("١", "1")
-        .replace("٢", "2")
-        .replace("٣", "3")
-        .replace("٤", "4")
-        .replace("٥", "5")
-        .replace("٦", "6")
-        .replace("٧", "7")
-        .replace("٨", "8")
-        .replace("٩", "9")
-
-    return normalized.toLongOrNull() ?: 0L
 }
 
 @Composable
@@ -126,38 +137,26 @@ fun DaftarYarApp() {
     }
 
     var selectedPage by remember { mutableIntStateOf(0) }
-    var showDialog by remember { mutableStateOf(false) }
-    var selectedType by remember { mutableStateOf("طلب") }
+    var editingEntry by remember { mutableStateOf<Entry?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
 
-    var title by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf("") }
+    fun persist() {
+        saveEntries(context, entries)
+    }
 
     val totalDebt = entries
-        .filter { it.type == "بدهی" || it.type == "وام" }
-        .sumOf { amountValue(it.amount) }
+        .filter { it.type == "بدهی" || it.type == "وام" || it.type == "قسط" }
+        .sumOf { it.remaining }
 
     val totalRequest = entries
-        .filter { it.type == "طلب" || it.type == "دریافتی" }
-        .sumOf { amountValue(it.amount) }
-
-    val totalItems = entries.size
+        .filter { it.type == "طلب" }
+        .sumOf { it.remaining }
 
     Scaffold(
         containerColor = Background,
-
         bottomBar = {
-            NavigationBar(
-                containerColor = Blue,
-                contentColor = Dark
-            ) {
-                val tabs = listOf(
-                    "خانه",
-                    "موارد",
-                    "گزارش‌ها",
-                    "تنظیمات"
-                )
-
+            NavigationBar(containerColor = Blue) {
+                val tabs = listOf("خانه", "موارد", "گزارش‌ها", "تنظیمات")
                 val symbols = listOf("⌂", "▤", "▥", "⚙")
 
                 tabs.forEachIndexed { index, label ->
@@ -176,7 +175,6 @@ fun DaftarYarApp() {
             }
         }
     ) { padding ->
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -184,138 +182,206 @@ fun DaftarYarApp() {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
-
             when (selectedPage) {
+                0 -> HomeScreen(
+                    totalDebt = totalDebt,
+                    totalRequest = totalRequest,
+                    totalItems = entries.size,
+                    onAdd = {
+                        editingEntry = null
+                        showEditor = true
+                    },
+                    onReports = { selectedPage = 2 },
+                    onItems = { selectedPage = 1 }
+                )
 
-                0 -> {
-                    HomeScreen(
-                        totalDebt = totalDebt,
-                        totalRequest = totalRequest,
-                        totalItems = totalItems,
-                        onAdd = { showDialog = true },
-                        onReports = { selectedPage = 2 },
-                        onItems = { selectedPage = 1 }
-                    )
-                }
+                1 -> ItemsScreen(
+                    entries = entries,
+                    onAdd = {
+                        editingEntry = null
+                        showEditor = true
+                    },
+                    onEdit = {
+                        editingEntry = it
+                        showEditor = true
+                    },
+                    onDelete = {
+                        entries.remove(it)
+                        persist()
+                    }
+                )
 
-                1 -> {
-                    ItemsScreen(
-                        entries = entries,
-                        onAdd = { showDialog = true },
-                        onDelete = {
-                            entries.remove(it)
-                            saveEntries(context, entries)
-                        }
-                    )
-                }
+                2 -> ReportsScreen(
+                    entries = entries,
+                    totalDebt = totalDebt,
+                    totalRequest = totalRequest
+                )
 
-                2 -> {
-                    ReportsScreen(
-                        entries = entries,
-                        totalDebt = totalDebt,
-                        totalRequest = totalRequest
-                    )
-                }
-
-                3 -> {
-                    SettingsScreen()
-                }
+                3 -> SettingsScreen()
             }
         }
     }
 
-    if (showDialog) {
-        AlertDialog(
-            onDismissRequest = { showDialog = false },
-            title = { Text("ثبت مورد جدید") },
-
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 450.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    Text("نوع مورد را انتخاب کن:")
-
-                    listOf(
-                        "طلب", "بدهی", "وام",
-                        "قسط", "پرداختی", "دریافتی"
-                    ).forEach { type ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selectedType == type,
-                                onClick = { selectedType = type }
-                            )
-                            Text(type)
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("عنوان یا نام شخص") },
-                        singleLine = true
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = amount,
-                        onValueChange = { amount = it },
-                        label = { Text("مبلغ به تومان") },
-                        singleLine = true
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = date,
-                        onValueChange = { date = it },
-                        label = { Text("تاریخ پرداخت یا سررسید") },
-                        placeholder = { Text("۱۴۰۵/۱۰/۲۰") },
-                        singleLine = true
-                    )
+    if (showEditor) {
+        EntryEditor(
+            entry = editingEntry,
+            onDismiss = { showEditor = false },
+            onSave = { updated ->
+                val index = entries.indexOfFirst { it.id == updated.id }
+                if (index >= 0) {
+                    entries[index] = updated
+                } else {
+                    entries.add(updated)
                 }
-            },
-
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (title.isNotBlank() && amount.isNotBlank()) {
-                            entries.add(
-                                Entry(
-                                    selectedType,
-                                    title,
-                                    amount,
-                                    date
-                                )
-                            )
-
-                            saveEntries(context, entries)
-
-                            title = ""
-                            amount = ""
-                            date = ""
-                            selectedType = "طلب"
-                            showDialog = false
-                        }
-                    }
-                ) {
-                    Text("ذخیره")
-                }
-            },
-
-            dismissButton = {
-                TextButton(
-                    onClick = { showDialog = false }
-                ) {
-                    Text("انصراف")
-                }
+                persist()
+                showEditor = false
             }
         )
     }
+}
+
+@Composable
+fun EntryEditor(
+    entry: Entry?,
+    onDismiss: () -> Unit,
+    onSave: (Entry) -> Unit
+) {
+    var type by remember(entry) {
+        mutableStateOf(entry?.type ?: "طلب")
+    }
+    var title by remember(entry) {
+        mutableStateOf(entry?.title ?: "")
+    }
+    var amount by remember(entry) {
+        mutableStateOf(entry?.amount ?: "")
+    }
+    var paid by remember(entry) {
+        mutableStateOf(entry?.paid ?: "0")
+    }
+    var party by remember(entry) {
+        mutableStateOf(entry?.party ?: "")
+    }
+    var date by remember(entry) {
+        mutableStateOf(entry?.dueDate ?: "")
+    }
+    var notes by remember(entry) {
+        mutableStateOf(entry?.notes ?: "")
+    }
+
+    val types = listOf("طلب", "بدهی", "وام", "قسط", "پرداختی", "دریافتی")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(if (entry == null) "ثبت مورد جدید" else "ویرایش مورد")
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text("نوع مورد", fontWeight = FontWeight.Bold)
+
+                types.chunked(2).forEach { group ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        group.forEach { item ->
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = type == item,
+                                    onClick = { type = item }
+                                )
+                                Text(item, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("عنوان مورد") },
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = party,
+                    onValueChange = { party = it },
+                    label = { Text("نام طرف‌حساب") },
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = { Text("مبلغ کل به تومان") },
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = paid,
+                    onValueChange = { paid = it },
+                    label = { Text("مبلغ پرداخت‌شده") },
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = date,
+                    onValueChange = { date = it },
+                    label = { Text("تاریخ سررسید یا پرداخت") },
+                    placeholder = { Text("۱۴۰۵/۱۰/۲۰") },
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("یادداشت") },
+                    minLines = 2
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val total = amountValue(amount)
+                    val paidValue = amountValue(paid)
+
+                    if (
+                        title.isNotBlank() &&
+                        amount.isNotBlank() &&
+                        total > 0 &&
+                        paidValue <= total
+                    ) {
+                        onSave(
+                            Entry(
+                                id = entry?.id ?: UUID.randomUUID().toString(),
+                                type = type,
+                                title = title.trim(),
+                                amount = amount.trim(),
+                                paid = paid.trim().ifBlank { "0" },
+                                party = party.trim(),
+                                dueDate = date.trim(),
+                                notes = notes.trim()
+                            )
+                        )
+                    }
+                }
+            ) {
+                Text("ذخیره")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف")
+            }
+        }
+    )
 }
 
 @Composable
@@ -334,48 +400,30 @@ fun HomeScreen(
         color = Green
     )
 
-    Spacer(Modifier.height(5.dp))
+    Text("یک قدم تا آرامش مالی...", color = Dark)
 
-    Text(
-        "یک قدم تا آرامش مالی...",
-        color = Dark,
-        style = MaterialTheme.typography.bodyLarge
-    )
-
-    Spacer(Modifier.height(22.dp))
+    Spacer(Modifier.height(20.dp))
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = LightGreen
-        )
+        colors = CardDefaults.cardColors(containerColor = LightGreen)
     ) {
         Column(Modifier.padding(20.dp)) {
-            Text(
-                "نمای کلی وضعیت مالی",
-                color = Green,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(Modifier.height(18.dp))
-
-            Text("مجموع بدهی‌ها و وام‌ها")
-
+            Text("نمای کلی وضعیت مالی", color = Green, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(16.dp))
+            Text("مانده بدهی‌ها، وام‌ها و اقساط")
             Text(
                 "$totalDebt تومان",
                 style = MaterialTheme.typography.headlineSmall,
                 color = Dark,
                 fontWeight = FontWeight.Bold
             )
-
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 14.dp),
                 color = Green.copy(alpha = 0.25f)
             )
-
-            Text("مجموع طلب‌ها و دریافتی‌ها")
-
+            Text("مانده طلب‌ها")
             Text(
                 "$totalRequest تومان",
                 style = MaterialTheme.typography.titleLarge,
@@ -385,55 +433,20 @@ fun HomeScreen(
         }
     }
 
-    Spacer(Modifier.height(18.dp))
-
-    Text(
-        "دسترسی سریع",
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-        color = Dark
-    )
-
+    Spacer(Modifier.height(20.dp))
+    Text("دسترسی سریع", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(12.dp))
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        QuickCard(
-            "＋",
-            "ثبت مورد جدید",
-            Modifier.weight(1f),
-            onAdd
-        )
-
-        QuickCard(
-            "▤",
-            "مدیریت موارد",
-            Modifier.weight(1f),
-            onItems
-        )
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        QuickCard("＋", "ثبت مورد جدید", Modifier.weight(1f), onAdd)
+        QuickCard("▤", "مدیریت موارد", Modifier.weight(1f), onItems)
     }
 
     Spacer(Modifier.height(10.dp))
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        QuickCard(
-            "▥",
-            "گزارش‌ها",
-            Modifier.weight(1f),
-            onReports
-        )
-
-        QuickCard(
-            "✓",
-            "موارد ثبت‌شده: $totalItems",
-            Modifier.weight(1f),
-            onItems
-        )
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        QuickCard("▥", "گزارش‌ها", Modifier.weight(1f), onReports)
+        QuickCard("✓", "تعداد موارد: $totalItems", Modifier.weight(1f), onItems)
     }
 
     Spacer(Modifier.height(20.dp))
@@ -441,20 +454,12 @@ fun HomeScreen(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Mint
-        )
+        colors = CardDefaults.cardColors(containerColor = Mint)
     ) {
         Column(Modifier.padding(18.dp)) {
-            Text(
-                "دفتر مالی شما",
-                fontWeight = FontWeight.Bold,
-                color = Green
-            )
+            Text("دفتر مالی شما", fontWeight = FontWeight.Bold, color = Green)
             Spacer(Modifier.height(6.dp))
-            Text(
-                "تمام وام‌ها، بدهی‌ها، طلب‌ها و پرداختی‌های خود را در یک مکان مدیریت کن."
-            )
+            Text("وام‌ها، بدهی‌ها، طلب‌ها و پرداختی‌های خود را در یک مکان مدیریت کن.")
         }
     }
 }
@@ -470,29 +475,17 @@ fun QuickCard(
         modifier = modifier.height(112.dp),
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        ),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxSize().padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(
-                symbol,
-                color = Green,
-                style = MaterialTheme.typography.headlineMedium
-            )
+            Text(symbol, color = Green, style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(5.dp))
-            Text(
-                label,
-                color = Dark,
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Text(label, color = Dark, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -501,8 +494,12 @@ fun QuickCard(
 fun ItemsScreen(
     entries: List<Entry>,
     onAdd: () -> Unit,
+    onEdit: (Entry) -> Unit,
     onDelete: (Entry) -> Unit
 ) {
+    var search by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("همه") }
+
     Text(
         "موارد ثبت‌شده",
         style = MaterialTheme.typography.headlineMedium,
@@ -510,52 +507,91 @@ fun ItemsScreen(
         color = Green
     )
 
-    Spacer(Modifier.height(15.dp))
+    Spacer(Modifier.height(12.dp))
 
     Button(
         onClick = onAdd,
         modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = Green
-        )
+        colors = ButtonDefaults.buttonColors(containerColor = Green)
     ) {
         Text("＋ ثبت مورد جدید")
     }
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(10.dp))
 
-    if (entries.isEmpty()) {
-        EmptyMessage("هنوز موردی ثبت نکرده‌ای.")
+    OutlinedTextField(
+        value = search,
+        onValueChange = { search = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("جست‌وجو در عنوان یا طرف‌حساب") },
+        singleLine = true
+    )
+
+    Spacer(Modifier.height(8.dp))
+
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("همه", "طلب", "بدهی", "وام", "قسط").forEach { item ->
+            FilterChip(
+                selected = filter == item,
+                onClick = { filter = item },
+                label = { Text(item) }
+            )
+        }
     }
 
-    entries.forEach { entry ->
+    val visibleEntries = entries.filter {
+        (filter == "همه" || it.type == filter) &&
+            (it.title.contains(search, true) ||
+                it.party.contains(search, true))
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    if (visibleEntries.isEmpty()) {
+        EmptyMessage("موردی برای نمایش وجود ندارد.")
+    }
+
+    visibleEntries.forEach { entry ->
         Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 5.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
             shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            )
+            colors = CardDefaults.cardColors(containerColor = Color.White)
         ) {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    entry.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Green
-                )
-
-                Spacer(Modifier.height(5.dp))
-
-                Text("نوع: ${entry.type}")
-                Text("مبلغ: ${entry.amount} تومان")
-                Text("تاریخ: ${entry.date.ifBlank { "ثبت نشده" }}")
-
-                TextButton(
-                    onClick = { onDelete(entry) }
+            Column(Modifier.padding(15.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("حذف", color = Color.Red)
+                    Text(
+                        entry.title,
+                        fontWeight = FontWeight.Bold,
+                        color = Green,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(entry.type, color = Green)
+                }
+
+                if (entry.party.isNotBlank()) Text("طرف‌حساب: ${entry.party}")
+                Text("مبلغ کل: ${entry.amount} تومان")
+                Text("پرداخت‌شده: ${entry.paid} تومان")
+                Text(
+                    "مانده: ${entry.remaining} تومان",
+                    color = Dark,
+                    fontWeight = FontWeight.Bold
+                )
+                Text("سررسید: ${entry.dueDate.ifBlank { "تعیین نشده" }}")
+
+                if (entry.notes.isNotBlank()) {
+                    Text("یادداشت: ${entry.notes}")
+                }
+
+                Row {
+                    TextButton(onClick = { onEdit(entry) }) {
+                        Text("ویرایش")
+                    }
+                    TextButton(onClick = { onDelete(entry) }) {
+                        Text("حذف", color = Color.Red)
+                    }
                 }
             }
         }
@@ -575,62 +611,43 @@ fun ReportsScreen(
         fontWeight = FontWeight.Bold
     )
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(14.dp))
 
-    SummaryCard("مجموع بدهی‌ها و وام‌ها", totalDebt)
-    SummaryCard("مجموع طلب‌ها و دریافتی‌ها", totalRequest)
+    SummaryCard("مانده بدهی‌ها، وام‌ها و اقساط", totalDebt)
+    SummaryCard("مانده طلب‌ها", totalRequest)
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(14.dp))
+    Text("گزارش بر اساس نوع", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-    Text(
-        "گزارش بر اساس نوع",
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold
-    )
-
-    Spacer(Modifier.height(10.dp))
-
-    listOf(
-        "طلب", "بدهی", "وام",
-        "قسط", "پرداختی", "دریافتی"
-    ).forEach { type ->
+    listOf("طلب", "بدهی", "وام", "قسط", "پرداختی", "دریافتی").forEach { type ->
         val total = entries
             .filter { it.type == type }
-            .sumOf { amountValue(it.amount) }
+            .sumOf { it.remaining }
 
         Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            )
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(15.dp),
+                modifier = Modifier.fillMaxWidth().padding(15.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(type)
-                Text("$total تومان", color = Green)
+                Text("$total تومان", color = Green, fontWeight = FontWeight.Bold)
             }
         }
     }
 
+    Spacer(Modifier.height(10.dp))
     Text("تعداد کل موارد: ${entries.size}")
 }
 
 @Composable
 fun SummaryCard(label: String, amount: Long) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = LightGreen
-        )
+        colors = CardDefaults.cardColors(containerColor = LightGreen)
     ) {
         Column(Modifier.padding(18.dp)) {
             Text(label, color = Dark)
@@ -654,24 +671,20 @@ fun SettingsScreen() {
         fontWeight = FontWeight.Bold
     )
 
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        )
+        colors = CardDefaults.cardColors(containerColor = Color.White)
     ) {
         Column(Modifier.padding(18.dp)) {
-            Text(
-                "دفتر‌یار",
-                style = MaterialTheme.typography.titleLarge,
-                color = Green
-            )
+            Text("دفتر‌یار", style = MaterialTheme.typography.titleLarge, color = Green)
             Spacer(Modifier.height(8.dp))
             Text("مدیریت و سامان‌دهی امور مالی شخصی")
-            Spacer(Modifier.height(12.dp))
-            Text("نسخه بازسازی‌شده")
+            Spacer(Modifier.height(8.dp))
+            Text("نسخه در حال توسعه")
+            Spacer(Modifier.height(8.dp))
+            Text("اطلاعات ثبت‌شده روی همین دستگاه ذخیره می‌شوند.")
         }
     }
 }
@@ -679,9 +692,7 @@ fun SettingsScreen() {
 @Composable
 fun EmptyMessage(message: String) {
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 35.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 35.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(message, color = Color.Gray)
